@@ -4,7 +4,9 @@
 \usepackage{lmodern,microtype,amsmath,amssymb,graphicx,booktabs,multirow,tikz,siunitx,xspace}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
-\usetikzlibrary{positioning,arrows.meta,fit,shapes.misc}
+\usetikzlibrary{positioning,arrows.meta,fit,shapes.misc,backgrounds,calc}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\providecommand{\Description}[1]{}
 \sisetup{group-minimum-digits=4}
 \newcommand{\op}[1]{\textsc{#1}}
 \newcommand{\khop}{$k$-hop\xspace}
@@ -18,12 +20,11 @@ Graph-based retrieval-augmented generation (GraphRAG) answers questions from kno
 
 We embed the gold evidence of 600 multi-hop questions from 2WikiMultihopQA in a realistic LLM-extracted graph and inject six typed construction errors, each at rates from 10\% to 50\%. We then trace every error through two retrievers, two context formats and five generators (123,487 answers).
 
-Graph errors dominate. They explain 83--97\% of the variance in accuracy, compared with 8\% for the retriever and less than 1\% for the generator. Missing entities and edges are the most damaging: at a 30\% rate, accuracy falls from 0.89 to 0.26 and 0.40. These omissions act through retrieval and turn answers into abstentions. Corrupted relations and merged entities act partly through generation and are the only errors that make models repeat false facts. Attaching source sentences to triples recovers up to 17 accuracy points and cuts the odds of adopting false facts by about 60\%, whereas stronger generators do not help. Real LLM extractors miss 21--31\% of gold facts, which places them in the most damaging regime.
+Graph errors dominate. They explain 83--97\% of the variance in accuracy, compared with 8\% for the retriever and less than 1\% for the generator. Missing entities and edges are the most damaging: at a 30\% rate, accuracy falls from 0.89 to 0.26 and 0.40. These omissions act through retrieval and turn answers into abstentions. Corrupted relations and merged entities act partly through generation and are the only errors that make models repeat false facts. Attaching source sentences to triples recovers up to 17 accuracy points and, for the primary generator, cuts the odds of adopting false facts by about 60\%, whereas stronger generators do not help. Real LLM extractors miss 21--31\% of gold facts, which places them in the most damaging regime.
 
 For multi-hop factoid question answering, the bottleneck of GraphRAG is graph construction, not the generator.
 \end{abstract}
 \noindent\textbf{Keywords:} GraphRAG, knowledge graph construction, error propagation, retrieval-augmented generation, entity resolution, robustness, controlled experiment.
-
 
 \section{Introduction}
 Retrieval-augmented generation (RAG) grounds large language models (LLMs) in external evidence~\cite{lewis2020rag}. GraphRAG extends this idea by first turning a corpus into a knowledge graph and then retrieving entities, relations, paths or communities from it~\cite{edge2024local,peng2025survey,han2024graphrag}. The promise is better multi-hop reasoning and corpus-level sense-making~\cite{edge2024local,gutierrez2024hipporag,guo2025lightrag}. Controlled comparisons published since 2025, however, give a more cautious picture. GraphRAG and vector RAG behave in complementary ways and neither wins consistently~\cite{han2026ragvs,xiang2025when,zhou2025indepth}. Structure-augmented methods can fall below strong embedding retrieval on simple factual questions~\cite{gutierrez2025rag2memory}, and many reported gains shrink once the evaluation is debiased~\cite{zeng2025significant}.
@@ -33,29 +34,40 @@ One explanation for these mixed results recurs across the literature: the graph 
 
 This paper closes that gap with a controlled error-injection study. We construct a \emph{gold-anchored graph} for 600 questions from 2WikiMultihopQA~\cite{ho2020twowiki}. The gold evidence triples of each question are embedded, exactly once and with sentence-level provenance, in a background graph that an LLM extracted from all 3,980 context paragraphs. This gives full control over every fact a question depends on, while keeping three properties of a real extracted graph: hub entities with very many connections, distractor facts about similar but irrelevant entities, and the extractor's own errors (Section~\ref{sec:anchor}). We then apply six seeded error operators that mirror the failure modes reported in the literature: entity deletion, edge deletion, entity split, entity merge, relation corruption and spurious edges. Each operator is applied at four rates between 10\% and 50\% of the graph's nodes or edges, and its effect is compared with the clean graph and traced through two retrievers, two context formats and five generators.
 
-We fixed three research questions, their hypotheses and the analysis plan in a written protocol before running the main experiments; the protocol and its deviations log are released with the code. The study makes four contributions.
+We fixed three research questions, their hypotheses and the analysis plan in a written protocol before running the main experiments; the protocol and its deviations log are released with the code. The study makes four contributions:
 
 \begin{itemize}
-\item \textbf{A controlled testbed.} We introduce a gold-anchored error-injection methodology for GraphRAG with typed operators, mediation-ready logging and a validated single-answer judge. Code and data are available at \url{https://github.com/RaikoPipe/graphrag-error-injection}.
-\item \textbf{Dose--response evidence.} We report curves for six construction error types. Omissions dominate: at a 30\% rate, entity deletion reduces accuracy from 0.89 to 0.26 and edge deletion to 0.40. Spurious edges are harmless under relation-aware retrieval.
-\item \textbf{Stage attribution.} Graph errors explain 83--97\% of the variance in accuracy, against 8\% for the retriever and under 1\% for the generator. The loss from omission errors is mediated almost entirely by retrieval, whereas commission errors are the only ones that lead models to adopt false values.
-\item \textbf{Calibration against real extractors.} The natural error profiles of three LLM extractors fall in the omission-dominated regime, and the injected curves give a conservative bound on accuracy over naturally extracted graphs.
+\item \textbf{A controlled testbed.} A gold-anchored error-injection methodology for GraphRAG with typed operators, logging that supports mediation analysis, and a single-answer judge. Code and data are available at \url{https://github.com/ANONYMIZED/graphrag-error-injection}.
+\item \textbf{Dose--response evidence} for six construction error types across two retrievers and two context formats.
+\item \textbf{Stage attribution}: a decomposition of the accuracy loss of each error type into a retrieval and a generation component, and of the variance in accuracy into graph, retriever, context and generator factors.
+\item \textbf{Calibration against real extractors}: the natural error profiles of three LLM extractors, placed on the injected curves.
 \end{itemize}
 
-Section~\ref{sec:related} reviews related work and Section~\ref{sec:design} states the research questions and hypotheses. Sections~\ref{sec:method} and~\ref{sec:setup} describe the method and the experimental setup. Section~\ref{sec:results} reports the results, Section~\ref{sec:discussion} discusses implications and Section~\ref{sec:threats} discusses threats to validity.
+\medskip\noindent\rule{\linewidth}{0.5pt}\\[1pt]
+\textbf{Key findings}
+\begin{enumerate}
+\item \textbf{The graph is the bottleneck.} Graph errors explain 83--97\% of the variance in accuracy, against 8\% for the retriever and under 1\% for the generator. A 10\% error rate already costs as much accuracy on average (13 points) as the choice between the two retrievers.
+\item \textbf{Missing facts and false facts fail differently.} Missing entities and edges are the most damaging errors (accuracy 0.89 $\rightarrow$ 0.26 and 0.40 at a 30\% rate). Their loss arises in retrieval (89--95\%) and shows as abstentions. Corrupted relations and merged entities are the only errors that make models repeat false values.
+\item \textbf{Source sentences help in two ways; stronger generators do not.} Attaching source sentences to triples recovers up to 17 points under omission errors and reduces false-value adoption, though strongly for only one of five generators. Generators differ by at most 2 points.
+\item \textbf{Real extractors mostly omit.} Three LLM extractors miss 21--31\% of gold facts but produce only 2--6\% wrong triples, which places real pipelines on the steepest part of the curves.
+\end{enumerate}
+\vspace{-4pt}\noindent\rule{\linewidth}{0.5pt}
+\medskip
+
+Section~\ref{sec:related} reviews related work and Section~\ref{sec:design} states the research questions and hypotheses. Sections~\ref{sec:method} and~\ref{sec:setup} describe the method and the experimental setup. Section~\ref{sec:results} reports the results, Section~\ref{sec:discussion} discusses implications and Section~\ref{sec:threats} discusses limitations.
 
 \section{Related Work}\label{sec:related}
 \subsection{GraphRAG and KG-augmented generation}
 GraphRAG covers two families~\cite{peng2025survey,han2024graphrag,pan2024unifying}. Text-derived graph indices build an entity graph from the corpus with an LLM. Examples are community summaries for query-focused summarization~\cite{edge2024local}, dual-level keyword retrieval~\cite{guo2025lightrag} and personalized-PageRank (PPR) retrieval inspired by hippocampal memory~\cite{gutierrez2024hipporag,gutierrez2025rag2memory}. KG-RAG methods instead reason over curated KGs, through LLM-guided exploration~\cite{sun2023tog}, relation-path planning~\cite{luo2023rog}, GNN or subgraph retrievers~\cite{he2024gretriever,mavromatis2025gnnrag} and lightweight subgraph scoring~\cite{li2024subgraphrag}. Modular decompositions such as LEGO-GraphRAG~\cite{cao2025lego} and the unified framework of Zhou et~al.~\cite{zhou2025indepth} split pipelines into graph building, indexing, operators and retrieval. However, they vary the methods operating on graphs, not the quality of the graph itself.
 
 \subsection{Evaluations of GraphRAG}
-Systematic comparisons find that GraphRAG helps on multi-hop and aggregation questions but often trails vanilla RAG on single-hop and detail-oriented ones~\cite{han2026ragvs,xiang2025when}. Agentic search narrows the gap to dense RAG~\cite{fan2026still}. Simpler or agentic pipelines can be competitive in production settings~\cite{chen2026needed}. Evaluation itself is fragile: LLM-as-judge comparisons show position, length and trial biases~\cite{zeng2025significant,zheng2023judge}, and KGQA benchmarks contain many incorrect labels~\cite{zhang2025pitfalls}. Our design responds to both problems. It uses single-answer judging against gold labels, which avoids pairwise position bias, and it validates the judge against a second model with adjudication.
+Systematic comparisons find that GraphRAG helps on multi-hop and aggregation questions but often trails vanilla RAG on single-hop and detail-oriented ones~\cite{han2026ragvs,xiang2025when}. Agentic search narrows the gap to dense RAG~\cite{fan2026still}. Simpler or agentic pipelines can be competitive in production settings~\cite{chen2026needed}. Evaluation itself is fragile: LLM-as-judge comparisons show position, length and trial biases~\cite{zeng2025significant,zheng2023judge}, and KGQA benchmarks contain many incorrect labels~\cite{zhang2025pitfalls}. Our design responds to both problems. It uses single-answer judging against gold labels, which avoids pairwise position bias, and it checks the judge against a second model, with adjudication of disagreements.
 
 \subsection{Construction errors and robustness}
 Errors in LLM-based KG construction include missed facts, lost context~\cite{huang2025tcrqf}, entity fragmentation and conflation~\cite{cai2025extraction,christophides2021er} and noisy triples, which degrade downstream hallucination detection~\cite{kumar2026hallubench}. Graph-refinement research has long catalogued such errors for curated KGs~\cite{paulheim2017refinement}, and KG-embedding studies show sensitivity to sparsity and noise~\cite{pujara2017sparsity}. For KG-RAG, robustness to missing knowledge has been evaluated by random or typed removal of triples~\cite{zhou2025incomplete,wang2026missdiag}. GraphRAG-specific mitigations filter noisy retrievals and rebalance parametric knowledge~\cite{guo2025graphragfi}. Retrieval over-expansion is a further reported failure: graph retrieval raises recall but lowers relevance~\cite{wu2026memgraphrag}. In the security literature, adversarial attacks on the extraction step~\cite{liang2025underfire,wen2025fewwords} and data-extraction attacks~\cite{liu2025privacy} show that the graph is an attack surface in its own right. In plain RAG, noise robustness and the position of evidence in the context have been studied extensively~\cite{chen2024rgb,cuconasu2024power,liu2024lost,xie2023adaptive,zou2024poisonedrag}. Our study is the first, to our knowledge, to vary several typed \emph{construction} errors at controlled rates and to separate their retrieval-stage effects from their generation-stage effects.
 
 \section{Research Questions and Hypotheses}\label{sec:design}
-We fixed the research questions, hypotheses and analysis plan in a written protocol before running the main experiments. A pilot on 60 questions was used only to set the scale of the study. Deviations from the protocol are logged in the released materials and summarized in Section~\ref{sec:threats}. Each research question has one directional hypothesis, ordered by the expected importance of the answer for GraphRAG practice.
+We fixed the research questions, hypotheses and analysis plan in a written protocol before running the main experiments (\texttt{study/design.md} in the released repository; the three hypotheses below consolidate its seven, and the file maps one set to the other). A pilot on 60 questions was used only to set the scale of the study. Deviations from the protocol are logged in the released materials and summarized in Section~\ref{sec:threats}. Each research question has one directional hypothesis, ordered by the expected importance of the answer for GraphRAG practice.
 
 \begin{description}
 \item[RQ1 (impact)] Which construction errors harm answer quality, and how much compared with the choice of retriever, context format and generator?\\
@@ -71,23 +83,66 @@ In addition, an exploratory analysis (Section~\ref{sec:natural}) tests whether c
 \section{Method}\label{sec:method}
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}[node distance=4mm and 6mm, every node/.style={font=\footnotesize},
- box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, text width=22mm, fill=gray!6},
- inj/.style={draw=red!60!black, fill=red!8, rounded corners=2pt, align=center, text width=27mm, minimum height=9mm},
- arr/.style={-{Stealth[length=2mm]}, thick}]
-\node[box] (corp) {Corpus\\3,980 paragraphs};
-\node[box, right=of corp] (bg) {LLM extraction\\(background graph)};
-\node[box, right=of bg] (anch) {Gold anchoring\\1,515 gold triples\\+ provenance};
-\node[inj, right=of anch] (op) {Typed error operator\\$o \in \mathcal{O}$, rate $p$, seed};
-\node[box, below=7mm of op] (ret) {Retriever\\\khop / PPR, $B{=}30$};
-\node[box, left=of ret] (ctx) {Context\\triples $\pm$ source};
-\node[box, left=of ctx] (gen) {Generator\\5 LLMs};
-\node[box, left=of gen] (eval) {Scoring\\judge, adoption,\\abstention};
-\draw[arr] (corp)--(bg); \draw[arr] (bg)--(anch); \draw[arr] (anch)--(op); \draw[arr] (op)--(ret);
+\begin{tikzpicture}[x=1mm, y=1mm, font=\footnotesize, >={Stealth[length=1.8mm]},
+ sbox/.style={draw=black!55, rounded corners=2pt, align=center, minimum height=6.5mm, inner sep=2pt, fill=white, font=\footnotesize\bfseries},
+ outc/.style={font=\scriptsize, text=black!75, align=center, inner sep=1pt},
+ res/.style={draw=black!55, dashed, rounded corners=2pt, align=center, minimum height=6.5mm, inner sep=2pt, fill=white, font=\scriptsize, text width=36mm},
+ band/.style={rounded corners=3pt, inner xsep=0pt, inner ysep=2.2mm},
+ stage/.style={font=\footnotesize\bfseries, rotate=90, anchor=center, text=black!80},
+ arr/.style={->, thick, draw=black!65}]
+% ---- Stage 1: construct ----
+\node[sbox, text width=34mm] (corp) at (18,0) {Corpus};
+\node[sbox, text width=34mm] (bg)   at (60,0) {LLM extraction};
+\node[sbox, text width=34mm] (anch) at (102,0) {Gold anchoring};
+\node[outc, below=0.8mm of corp] (corpo) {600 questions of four types\\3,980 paragraphs};
+\node[outc, below=0.8mm of bg] (bgo) {background graph\\33,468 triples};
+\node[outc, below=0.8mm of anch] (ancho) {$G^\star$: 26,474 nodes, 33,217 edges\\1,515 gold triples, each exactly once};
+\draw[arr] (corp)--(bg); \draw[arr] (bg)--(anch);
+\coordinate (l1) at (-12,0 |- corpo.south); \coordinate (r1c) at (125,0 |- corp.north);
+\begin{scope}[on background layer]\node[band, fill=black!6, fit=(l1)(r1c)] (s1) {};\end{scope}
+% ---- Stage 2: perturb ----
+\node[draw=red!55!black, rounded corners=2pt, fill=white, inner sep=2.5pt, below=5.8mm of s1.south, anchor=north, xshift=4mm] (op) {%
+\scriptsize\renewcommand{\arraystretch}{1.05}\setlength{\tabcolsep}{3.5pt}%
+\begin{tabular}{@{}lll@{}}
+{\footnotesize\textbf{Error operator}} & {\footnotesize\textbf{Class}} & {\footnotesize\textbf{Effect on} \emph{(Polish-Russian War; director; Xawery \.Zu\l{}awski)}}\\[1.5pt]
+\op{Ent\_Del} & omission & node \emph{Xawery \.Zu\l{}awski} removed with all its edges\\
+\op{Edge\_Del} & omission & triple removed\\
+\op{Split} & omission & triple moved to a new alias node \emph{X.~\.Zu\l{}awski}\\
+\op{Merge} & commission & \emph{Xawery \.Zu\l{}awski} fused with similar node \emph{Andrzej \.Zu\l{}awski}\\
+\op{Rel\_Corrupt} & commission & object replaced: \emph{(\ldots; director; Agnieszka Holland)}\\
+\op{Spurious} & commission & triple added: \emph{(Polish-Russian War; composer; E.~Morricone)}\\
+\end{tabular}};
+\node[outc, below=0.8mm of op] (opo) {illustrative example; one operator at a time, rate $p\in\{0.1,0.2,0.3,0.5\}$: 24 perturbed graphs + clean graph};
+\coordinate (l2) at (-12,0 |- opo.south); \coordinate (r2c) at (125,0 |- op.north);
+\begin{scope}[on background layer]\node[band, fill=red!5, fit=(l2)(r2c)] (s2) {};\end{scope}
+\draw[arr] (anch.south |- s1.south) -- (anch.south |- s2.north);
+% ---- Stage 3: measure ----
+\coordinate (c3) at ($(60,0 |- s2.south)+(0,-9.3)$);
+\node[sbox, text width=25mm] (ret) at ($(c3)+(-49.5,0)$) {Retrieval};
+\node[sbox, text width=25mm] (ctx) at ($(c3)+(-16.5,0)$) {Context};
+\node[sbox, text width=25mm] (gen) at ($(c3)+(16.5,0)$) {Generation};
+\node[sbox, text width=25mm] (eval) at ($(c3)+(49.5,0)$) {Scoring};
+\node[outc, below=0.8mm of ret] (reto) {\khop or PPR\\top 30 triples\\\emph{logged:} evidence found?};
+\node[outc, below=0.8mm of ctx] (ctxo) {triples only, or\\triples + source\\sentence};
+\node[outc, below=0.8mm of gen] (geno) {five LLMs\\123,487 answers};
+\node[outc, below=0.8mm of eval] (evalo) {correct / abstained /\\adopted false value /\\other wrong};
 \draw[arr] (ret)--(ctx); \draw[arr] (ctx)--(gen); \draw[arr] (gen)--(eval);
-\node[below=1mm of ret, font=\scriptsize, text=gray!50!black] {logged: gold evidence retrieved?};
+\draw[arr] (ret.north |- s2.south) -- (ret.north);
+\node[res] (q2) at ($(c3)+(0,-20.8)$) {\textbf{RQ2} loss split into retrieval\\and generation};
+\node[res, left=5mm of q2] (q1) {\textbf{RQ1} dose--response curves,\\variance shares};
+\node[res, right=5mm of q2] (q3) {\textbf{RQ3} moderation by context\\and generator};
+\coordinate (bus) at ($(c3)+(0,-14.8)$);
+\draw[draw=black!65] (q1.north |- bus) -- (q3.north |- bus);
+\draw[draw=black!65] (geno.south) -- (geno.south |- bus);
+\foreach \q in {q1,q2,q3} \draw[->, draw=black!65] (\q.north |- bus) -- (\q.north);
+\coordinate (l3) at (-12,0 |- q1.south); \coordinate (r3c) at (125,0 |- ret.north);
+\begin{scope}[on background layer]\node[band, fill=blue!5, fit=(l3)(r3c)] (s3) {};\end{scope}
+\node[stage] at ([xshift=3.2mm]s1.west) {1 Construct};
+\node[stage] at ([xshift=3.2mm]s2.west) {2 Perturb};
+\node[stage] at ([xshift=3.2mm]s3.west) {3 Measure};
 \end{tikzpicture}
-\caption{Study design. Gold evidence triples are embedded exactly once in an LLM-extracted background graph. One typed error operator is then applied at a controlled rate, and its effect is traced through retrieval, context assembly, generation and scoring. Logging whether the gold evidence was retrieved lets us split the accuracy loss into a retrieval component and a generation component.}
+\caption{Study design with the outcome of each step. (1)~Gold evidence triples are embedded exactly once in an LLM-extracted background graph. (2)~One typed error operator is applied at a controlled rate. (3)~Its effect is traced through retrieval, context assembly, generation and scoring. Logging whether the gold evidence was retrieved lets us split the accuracy loss into a retrieval and a generation component.}
+\Description{Flow diagram in three stages. Construct: corpus, LLM extraction, gold anchoring. Perturb: six typed error operators with examples. Measure: retrieval, context, generation and scoring, feeding the analyses for the three research questions.}
 \label{fig:design}
 \end{figure}
 
@@ -120,7 +175,7 @@ We group \op{Ent\_Del}, \op{Edge\_Del} and \op{Split} as \emph{omission} errors,
 \paragraph{Generation.} The generator is instructed to answer from the facts only and to reply ``insufficient information'' when the facts do not suffice. It returns a short final answer at temperature 0.
 
 \subsection{Outcomes}
-\paragraph{Primary outcome.} Accuracy is judged against the gold answer. Abstentions count as incorrect, and exact matches are accepted without calling the judge. All remaining answers (3,953 unique question--answer pairs) are labelled by a single-answer judge, deepseek-v4.1-flash, a model family not used for generation. On a random sample of 300 non-trivial items, the judge agreed with an independent second judge (Claude Sonnet~4.6) on 97\% of cases (Cohen's $\kappa=0.94$). After adjudicating the disagreements with a third model, the primary judge was correct on 98\% of the sample.
+\paragraph{Primary outcome.} Accuracy is judged against the gold answer. Abstentions count as incorrect, and exact matches are accepted without calling the judge. All remaining answers (3,953 unique question--answer pairs) are labelled by a single-answer judge, deepseek-v4.1-flash, a model family not used for generation. On a random sample of 300 non-trivial items, the judge agreed with a second judge (Claude Sonnet~4.6) on 97\% of cases (Cohen's $\kappa=0.94$, bootstrap 95\% CI 0.90--0.97). The two judges mark 42\% and 41\% of the sample as correct, so $\kappa$ is not distorted by skewed prevalence; Gwet's AC1, which is robust to such skew, is also 0.94. The nine disagreements were adjudicated by a third model, Claude Opus~4.5. Against the resulting reference labels, the primary judge is correct on 98\% of the sample. \todo{Human validation of the judge is pending: the authors label the same 300 items (\texttt{study/results/judge\_validation.csv}) and report agreement with the judge here.}
 
 \paragraph{Secondary outcomes.}
 \begin{itemize}
@@ -142,6 +197,8 @@ with Holm correction across the six slopes. Slopes of gold-evidence retrieval co
 
 \paragraph{Outcomes and moderation (H2, H3).} Differences in the outcome distribution (correct, abstained, adopted false value, other wrong) are tested with $\chi^2$ tests. The moderating effects of provenance and generator are tested with GEE interaction terms.
 
+\paragraph{Paired contrasts.} Comparisons between two individual conditions use a paired bootstrap over questions (5,000 resamples). They were not part of the protocol and are reported as post hoc (Appendix~\ref{app:contrasts}).
+
 \section{Experimental Setup}\label{sec:setup}
 \paragraph{Generators.} Claude Haiku~4.5 is the primary generator and runs the full grid: 25 graph conditions (clean graph plus 6 operators $\times$ 4 rates) $\times$ 2 retrievers $\times$ 2 context formats $\times$ 600 questions, i.e.\ 60,000 answers. Three open-weight models run the \khop grid (clean graph and rates 0.1 and 0.3, both context formats): gpt-oss-120b, gpt-oss-20b and Gemma~4~31B. Claude Sonnet~4.6 runs the clean graph and rate 0.3.
 
@@ -152,14 +209,32 @@ with Holm correction across the six slopes. Slopes of gold-evidence retrieval co
 \paragraph{Scale and cost.} In total the study comprises 123,487 generated answers. All model calls are cached and reproducible from the released prompts.
 
 \section{Results}\label{sec:results}
-\paragraph{Baselines.} On the clean gold-anchored graph, \khop retrieves the complete gold evidence for 89.2\% of the questions and PPR for 75.8\%. The remaining failures stem mostly from naming inconsistencies in the dataset's own evidence. With Haiku, clean-graph accuracy is 0.892 (95\% CI 0.867--0.915) with \khop and 0.760 with PPR. This is far above dense passage RAG (0.327) and closed-book answering (0.208). Closed-book accuracy varies widely across generators, from 0.21 for Haiku and gpt-oss-20b to 0.58 for Sonnet~4.6. Under graph-grounded instructions, however, all five generators reach the same clean-graph accuracy (0.88--0.90; Table~\ref{tab:main}, Figure~\ref{fig:attr}b).
+Table~\ref{tab:hyp} summarizes the outcome of each hypothesis.
 
-\subsection{RQ1: Which errors matter}
-\paragraph{Dose--response.}
+\begin{table}[t]
+\caption{Summary of the hypothesis tests.}\label{tab:hyp}
+\small
+\begin{tabular}{p{0.9cm}p{5.4cm}p{6.5cm}}
+\toprule
+& Prediction & Outcome \\
+\midrule
+H1 & All error types reduce accuracy monotonically; graph errors explain the most variance & \textbf{Largely supported.} Five of six types reduce accuracy (spurious edges: no effect under \khop); variance share 0.83--0.97 vs.\ $\le$0.08 for every other factor \\
+H2 & Omissions act through retrieval and cause abstention; commission errors act through generation and cause false-value adoption & \textbf{Partially supported.} Omissions: 89--95\% of the loss arises in retrieval, 97\% of wrong answers are abstentions. Commission: only $\approx$40\% arises in generation, but they are the only source of adoption \\
+H3 & Source sentences reduce adoption but not omission loss; stronger generators reduce generation loss & \textbf{Mixed.} Source sentences reduce adoption (strongly for one generator) and, unexpectedly, help most under omission (+16.5 points); generators: no effect \\
+Expl. & Injected curves predict accuracy on natural graphs & \textbf{Not in strict form.} Curves are a conservative lower bound \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Baselines.} On the clean graph, \khop retrieves the complete gold evidence for 89.2\% of the questions and PPR for 75.8\%. Clean-graph accuracy with Haiku is 0.892 (95\% CI 0.867--0.915) with \khop and 0.760 with PPR, against 0.327 for dense passage RAG and 0.208 closed-book.
+
+\subsection{RQ1: Which errors matter}\label{sec:rq1}
+
 \begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{figures/fig2_dose_response.pdf}
 \caption{Accuracy of Claude Haiku~4.5 as a function of the error rate $p$, for each operator, retriever and context format (600 questions per point; shaded bands are question-cluster bootstrap 95\% CIs). The dotted grey line shows the share of questions whose complete gold evidence is retrieved by \khop (mean over three seeds). Horizontal reference lines show dense passage RAG and closed-book accuracy for the same generator.}
+\Description{Six panels, one per error operator, showing accuracy falling with the error rate for all operators except spurious edges.}
 \label{fig:dose}
 \end{figure}
 
@@ -184,69 +259,56 @@ Clean graph & 0.892 & 0.890 & 0.760 & 0.775 & -- & -- & -- \\
 \end{tabular}
 \end{table}
 
-Five of the six operators reduce accuracy monotonically (Figure~\ref{fig:dose}, Table~\ref{tab:main}). The steepest decline comes from entity deletion: each additional 10\% of deleted entities multiplies the odds of a correct answer by 0.35. At $p=0.3$, accuracy falls from 0.892 to 0.257 (95\% CI 0.222--0.293) and abstention rises to 72\%. Edge deletion follows (OR 0.58; 0.398 at $p=0.3$), then relation corruption (0.65; 0.523), merge (0.72; 0.668) and split (0.79; 0.652).
+\paragraph{Dose--response.} Five of the six operators reduce accuracy monotonically (Figure~\ref{fig:dose}, Table~\ref{tab:main}). Entity deletion is the most damaging: each additional 10\% of deleted entities multiplies the odds of a correct answer by 0.35, because every gold node is a single point of failure for all of its edges. Edge deletion and relation corruption follow. Split and merge are the mildest harmful errors and cannot be told apart with \khop and triples only (mean difference over the four rates 0.009, 95\% CI $-0.015$ to 0.033; Appendix~\ref{app:contrasts}). Questions that need four gold facts lose most (Appendix~\ref{app:qtype}).
 
-The ranking follows how many gold elements each operator can break. A question depends on two to four gold edges and three to six gold nodes. Deleting a node removes all of its edges, so each gold node is a single point of failure. A split, by contrast, disconnects only the half of a node's edges that move to the alias. Spurious edges have no detectable effect with \khop (OR 1.01, $p=0.43$). Because \khop ranks edges by relation match, a random extra triple rarely displaces a gold triple. With PPR, which rewards graph centrality, the same operator lowers accuracy by up to 11 points at $p=0.5$, showing that the harm of hallucinated triples depends on the retriever.
+Spurious edges have no detectable effect with \khop (OR 1.01), whose ranking by relation match rarely lets a random triple displace a gold one. With PPR, which rewards centrality, they cost 10.8 points at $p=0.5$ (95\% CI 8.3--13.5).
 
-The protocol also predicted that omission operators would lower gold-evidence retrieval more steeply than commission operators. This holds only in part. The two deletion operators lower gold-evidence retrieval most steeply (slopes $-1.52$ and $-1.44$), and split lowers it more than merge or spurious edges. However, relation corruption lowers retrieval as steeply as edge deletion ($-1.45$). The reason is that a corrupted first-hop edge redirects a two-hop traversal to the wrong intermediate entity, so the second gold edge is never reached. Corruption thus acts as an omission error on the downstream hop.
+Relation corruption lowers gold-evidence retrieval as steeply as edge deletion (slope $-1.45$ versus $-1.44$), contrary to what the protocol expected of commission errors: a corrupted first-hop edge redirects the traversal, so the second gold edge is never reached.
 
-\paragraph{Question type.} The damage depends on how many facts a question needs (Table~\ref{tab:qtype}). Bridge-comparison questions need four gold facts, and at $p=0.3$ their accuracy under entity deletion falls from 0.92 to 0.13. Comparison questions need two independent one-hop facts and keep 0.78--0.82 accuracy under merge and corruption, partly because their binary answers can be guessed.
-
-\begin{table}[t]
-\caption{Accuracy by question type on the clean graph and at $p=0.3$ (Claude Haiku~4.5, \khop, triples only; 150 questions per type).}\label{tab:qtype}
-\small
-\begin{tabular}{lccccccc}
-\toprule
-Type (gold facts) & Clean & \op{Ent\_Del} & \op{Edge\_Del} & \op{Split} & \op{Merge} & \op{Rel\_Corrupt} & \op{Spurious}\\
-\midrule
-Comparison (2) & 1.000 & 0.273 & 0.533 & 0.800 & 0.780 & 0.820 & 0.993 \\
-Compositional (2) & 0.853 & 0.300 & 0.413 & 0.647 & 0.620 & 0.427 & 0.847 \\
-Inference (2) & 0.793 & 0.327 & 0.413 & 0.627 & 0.673 & 0.400 & 0.787 \\
-Bridge-comparison (4) & 0.920 & 0.127 & 0.233 & 0.533 & 0.600 & 0.447 & 0.920 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\paragraph{Comparison with other design choices.}\begin{figure}[t]
+\paragraph{Comparison with other design choices.}
+\begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{figures/fig4_attribution.pdf}
 \caption{(a) Shapley decomposition of the explained variance in condition-level accuracy, for the Haiku grid ($p\le 0.3$; factors: graph condition, retriever, provenance) and for the five-generator grid (\khop; $p\in\{0,0.3\}$; factors: graph condition, generator, provenance). (b) Accuracy of the five generators on the clean graph and at $p=0.3$ for each operator (\khop, triples only, 600 questions each).}
+\Description{Left: stacked bars in which the graph condition takes almost all explained variance. Right: grouped bars in which the five generators have nearly equal accuracy in every condition.}
 \label{fig:attr}
 \end{figure}
 
-The second part of H1 is strongly supported (Figure~\ref{fig:attr}a). Across the Haiku grid with $p \le 0.3$, the graph condition accounts for a Shapley share of 0.83 of condition-level $R^2$ (total $R^2=0.95$). The retriever accounts for 0.08 and provenance for 0.04. In the five-generator grid the graph condition accounts for 0.97, provenance for 0.02 and the generator for 0.003. Because the graph factor spans more levels than the other factors, we also compare effects at matched magnitudes. At the mildest error rate tested ($p=0.1$), the mean accuracy loss across the six operators (0.133) already equals the clean-graph gap between \khop and PPR (0.132) and is about nine times the largest clean-graph difference between generators (0.015). At $p=0.3$ the mean loss is 0.328. At the level of individual questions, the graph condition also explains more deviance (McFadden $R^2=0.067$) than question type (0.049), retriever (0.007) or provenance (0.003).
+Graph errors explain most of the variance in accuracy (Figure~\ref{fig:attr}a). The Shapley share of the graph condition is 0.83 in the Haiku grid (retriever 0.08, provenance 0.04) and 0.97 in the five-generator grid (generator 0.003). Because variance shares depend on how many levels a factor spans, we also compare effects directly. At $p=0.1$, the mean accuracy loss over the six operators (0.133) equals the clean-graph gap between the two retrievers (0.132) and is nine times the largest gap between generators (0.015); at $p=0.3$ it is 2.5 and 22 times as large.
 
-The generators are close to interchangeable (Figure~\ref{fig:attr}b). Averaged over the three omission operators at $p=0.3$, accuracy ranges from 0.47 (gpt-oss-120b) to 0.51 (Sonnet~4.6); over the commission operators it ranges from 0.69 to 0.72. Sonnet's much stronger parametric knowledge (closed-book accuracy 0.58 versus 0.21 for Haiku) does not translate into robustness against graph errors under grounded instructions.
+The five generators are close to interchangeable (Figure~\ref{fig:attr}b). All reach 0.88--0.90 on the clean graph, and at $p=0.3$ no two differ by more than 2.2 points (Appendix~\ref{app:contrasts}). Sonnet~4.6 answers 58\% of the questions closed-book against 21\% for Haiku, but under grounded instructions this knowledge does not make it more robust.
 
 \subsection{RQ2: Where the damage arises}
+
 \begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{figures/fig3_mechanism.pdf}
 \caption{(a) Decomposition of the accuracy drop at $p=0.3$ (Haiku, \khop, triples only) into a retrieval component (gold evidence no longer retrieved) and a generation component (evidence retrieved, possibly corrupted, but answer wrong). Error bars are bootstrap 95\% CIs of the total drop. (b) Distribution of outcomes for the same conditions.}
+\Description{Left: stacked bars of accuracy loss per operator, mostly retrieval loss for deletions and split, mixed for merge and corruption. Right: outcome distributions; abstentions dominate wrong answers, and adopted false values occur only under merge and corruption.}
 \label{fig:mech}
 \end{figure}
 
-The mediation decomposition separates two mechanisms (Figure~\ref{fig:mech}a). For the omission operators, almost all of the loss arises in retrieval. The retrieval share is 0.95 (95\% CI 0.84--1.04) for edge deletion, 0.90 (0.81--0.98) for entity deletion and 0.89 (0.78--0.99) for split, which supports H2 for omission errors. Once the gold evidence is missing, generators rarely recover, and they abstain rather than guess.
+\paragraph{Stage.} For the omission operators, almost all of the loss arises in retrieval (Figure~\ref{fig:mech}a): the retrieval share is 0.95 (95\% CI 0.84--1.04) for edge deletion, 0.90 (0.81--0.98) for entity deletion and 0.89 (0.78--0.99) for split. For relation corruption and merge it is 0.59 (0.51--0.67) and 0.60 (0.48--0.74), so their generation share of about 0.40 stays below the 50\% that H2 predicted; merges also act through retrieval, by relabelling nodes so that question entities no longer link. The shares barely vary across generators (0.56--0.61) or retrievers: the mechanism is a property of the error, not of the model.
 
-For relation corruption and merge, the retrieval shares are 0.59 (0.51--0.67) and 0.60 (0.48--0.74). The generation share is therefore about 0.40, below 50\%, so the generation part of H2 is not supported for these operators. Both commission errors also act through retrieval: corruption redirects traversals, and merges relabel nodes so that question entities no longer link. Even so, they are the only errors with a substantial generation-stage component. The shares are almost identical across the five generators (0.56--0.61 for merge and 0.58--0.60 for corruption) and similar for PPR. The mechanism is thus a property of the error, not of the model.
+\paragraph{Answers.} Among incorrect answers under omission errors, 97.2\% are abstentions and none adopts a false value. Under commission errors, 78.5\% are abstentions and 10.6\% adopt an injected false value ($\chi^2=1974$, df$=3$, $p<10^{-15}$; Figure~\ref{fig:mech}b); under relation corruption at $p=0.3$, 8.8\% of all answers repeat the false object. Omissions make a GraphRAG system less helpful; commissions make it wrong with confidence.
 
 \subsection{RQ3: Mitigation}
-\paragraph{Confident errors (H2, continued).} The outcome distribution differs sharply by error class ($\chi^2=1974$, df$=3$, $p<10^{-15}$; Figure~\ref{fig:mech}b). Pooled over both retrievers, among incorrect answers under omission errors, 97.2\% are abstentions, 2.8\% are other wrong answers and none adopts a false value. Under commission errors, 78.5\% are abstentions, 10.6\% adopt an injected false value and 10.9\% are other wrong answers. Under relation corruption at $p=0.3$, 8.8\% of all answers repeat the injected false object. Omission errors make a GraphRAG system less helpful; commission errors make it wrong with confidence. The outcome part of H2 is supported.
 
-\paragraph{Provenance (H3).} Attaching source sentences reduces false-value adoption (OR 0.41, $p<10^{-27}$). For Haiku under corruption at $p=0.3$, adoption falls from 8.8\% to 3.5\%, because the kept sentence contradicts the corrupted triple. Contrary to the first part of H3, provenance helps most under \emph{omission}: under edge deletion at $p=0.3$, it raises accuracy by 16.5 points (0.398 to 0.563), and it recovers 8.5 points under split.
+\paragraph{Source sentences.} Contrary to H3, attaching source sentences helps most under \emph{omission}. At $p=0.3$ it raises accuracy by 16.5 points under edge deletion (95\% CI 13.5--19.7) and by about 8 under split and entity deletion, against 6.7 under corruption and 3.2 under merge (Appendix~\ref{app:contrasts}). The mechanism is redundancy: a sentence attached to a surviving triple often also states the deleted fact. The GEE model shows a positive rate $\times$ provenance interaction ($\beta=0.85$, $p<10^{-11}$) that is weaker for commission errors ($\beta=-0.43$, $p=0.002$).
 
-The mechanism is redundancy. A sentence attached to a surviving triple often also states the deleted fact; for example, a film's release-year sentence frequently names its director. The mediation analysis shows this as a negative generation component under provenance: the generator recovers facts that retrieval lost. The rate $\times$ provenance interaction is positive ($\beta=0.85$, $p<10^{-11}$). The three-way interaction with the commission indicator is negative ($\beta=-0.43$, $p=0.002$), so the benefit of provenance is smaller against commission errors. Its size also depends on the generator. Under corruption at $p=0.3$, provenance adds 6--7 points for the Claude models but only 1--3 points for gpt-oss-120b, Gemma~4 and gpt-oss-20b, which give the contradicting sentence less weight.
+Source sentences also reduce false-value adoption, as predicted, but strongly only for the primary generator. For Haiku the odds of adoption fall by 59\% (OR 0.41, $p<10^{-27}$; from 8.8\% to 3.5\% under corruption at $p=0.3$); for the other four generators adoption falls by only 1--2 points. The accuracy gain under corruption is likewise 6--7 points for the two Claude models but 1--3 points for the three open-weight models (difference 4.6 points, 95\% CI 2.9--6.4).
 
-\paragraph{Generator strength (H3).} The second part of H3 is not supported. The generator $\times$ error-class interactions are not significant (all $p>0.07$), the mediation shares do not differ between generators, and generator choice explains less than 1\% of the variance. Within the tested range of capabilities, the stronger generator neither reduces generation-stage loss nor narrows the gap.
+\paragraph{Generator strength.} Stronger generators do not reduce the loss: the generator $\times$ error-class interactions are not significant (all $p>0.07$), in line with Section~\ref{sec:rq1}.
 
 \subsection{Exploratory analysis: natural extraction errors}\label{sec:natural}
+
 \begin{table}[t]
 \caption{Natural error profiles of three LLM extractors on the supporting paragraphs (1,464 paragraphs). Coverage is the share of gold facts recovered as a triple linking the same head and tail. Tail conflict is the share of gold (head, relation) pairs extracted with a different object. The split rate is the share of gold entities with at least one surface variant among the extracted nodes. The unsupported share comes from a verifier check of 200 sampled triples per extractor.}
 \label{tab:natural}
 \small
 \begin{tabular}{lcccccc}
 \toprule
-Extractor & Triples & Coverage (strict) & Coverage (any rel.) & Tail conflict & Split rate & Unsupported \\
+Extractor & Triples & \shortstack{Coverage\\(strict)} & \shortstack{Coverage\\(any rel.)} & \shortstack{Tail\\conflict} & \shortstack{Split\\rate} & \shortstack{Unsup-\\ported} \\
 \midrule
 gpt-oss-120b & 16,274 & 0.589 & 0.690 & 0.050 & 0.136 & 0.030 \\
 Claude Haiku 4.5 & 17,369 & 0.679 & 0.787 & 0.031 & 0.119 & 0.055 \\
@@ -255,59 +317,30 @@ Gemma 4 31B & 17,282 & 0.635 & 0.751 & 0.022 & 0.131 & 0.060 \\
 \end{tabular}
 \end{table}
 
-Real extractors operate in the omission-dominated regime (Table~\ref{tab:natural}). Even under a lenient criterion that accepts any relation label, 21--31\% of gold facts are never extracted as a triple linking the right entities. In contrast, only 2--5\% of extracted (head, relation) pairs carry a wrong object and 3--6\% of triples are unsupported by their paragraph. About 12--14\% of gold entities appear under more than one surface form. Mapped onto Figure~\ref{fig:dose}, the omission share alone corresponds to edge deletion at $p\approx0.2$--$0.3$, which is the steepest part of the curve.
+Real extractors operate in the omission-dominated regime (Table~\ref{tab:natural}). Even when any relation label is accepted, 21--31\% of gold facts are never extracted, whereas only 2--5\% of extracted (head, relation) pairs carry a wrong object and 3--6\% of triples are unsupported. The omission share alone corresponds to edge deletion at $p\approx0.2$--$0.3$, the steepest part of the curve.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.62\linewidth]{figures/fig5_natural.pdf}
-\caption{Observed accuracy (Haiku, \khop) over graphs built entirely by two extractors, with bootstrap 95\% CIs, compared with two predictions: an additive logit model fitted on the injected conditions and evaluated at the measured error profile (independent errors), and a mediation model using the measured per-question coverage of gold facts.}
-\label{fig:natural}
-\end{figure}
-
-The exploratory prediction does not hold in its strict form (Figure~\ref{fig:natural}). Over graphs built only by an extractor, Haiku reaches 0.492 accuracy on the gpt-oss-120b graph and 0.658 on the Haiku graph with triples only, and 0.552 and 0.673 with provenance. These values sit far below the clean gold-anchored graph (0.892), but above the additive model's predictions of 0.280 and 0.456 with triples only.
-
-Two properties of natural errors explain the gap, and a coverage-based prediction narrows it. First, natural omissions cluster within questions: the share of questions with all gold facts covered (0.40 and 0.58) exceeds what independent errors at the same per-fact coverage would give (0.36 and 0.49). Second, partially covered questions can sometimes still be answered. A mediation model that uses the measured per-question coverage predicts 0.411 and 0.563, within 0.04--0.10 of the observed values. With only two extractors and one generator, this comparison is indicative. The uniform-injection curves should be read as a conservative lower bound on the accuracy of real pipelines, not as a calibrated predictor.
-
-\paragraph{Sensitivity analysis.} Restricted to the 535 questions with complete gold evidence on the clean graph, the clean accuracy is 0.987. The ranking of operators and every qualitative conclusion are unchanged; for example, accuracy at $p=0.3$ is 0.280 under entity deletion, 0.441 under edge deletion and 0.981 under spurious edges.
-
-\begin{table}[t]
-\caption{Summary of the hypothesis tests.}\label{tab:hyp}
-\small
-\begin{tabular}{p{0.9cm}p{5.6cm}p{6.3cm}}
-\toprule
-& Prediction & Outcome \\
-\midrule
-H1 & All error types reduce accuracy monotonically; graph errors explain the most variance & \textbf{Largely supported.} Five of six types reduce accuracy (spurious edges: no effect under \khop); Shapley share 0.83--0.97 vs.\ $\le$0.08 for every other factor \\
-H2 & Omissions act through retrieval and cause abstention; commission errors act through generation and cause false-value adoption & \textbf{Partially supported.} Omissions: 89--95\% retrieval-mediated, 97\% of wrong answers are abstentions. Commission: only $\approx$40\% generation-mediated, but the only source of adoption (10.6\% of wrong answers) \\
-H3 & Provenance reduces adoption but not omission loss; stronger generators reduce generation loss & \textbf{Mixed.} Provenance reduces adoption (OR 0.41) and, unexpectedly, helps most under omission (+16.5 pts); generators: no effect (share $<$1\%) \\
-Expl. & Injected curves predict accuracy on natural graphs & \textbf{Not in strict form.} Curves are a conservative lower bound; a coverage-based model comes within 0.04--0.10 \\
-\bottomrule
-\end{tabular}
-\end{table}
+The injected curves nevertheless underestimate accuracy on fully extracted graphs. Haiku reaches 0.492 on the gpt-oss-120b graph and 0.658 on the Haiku graph (triples only), where an additive model of independent errors predicts 0.280 and 0.456 (Figure~\ref{fig:natural} in Appendix~\ref{app:robust}). Natural omissions cluster within questions, so more questions keep all of their gold facts (0.40 and 0.58) than independent errors would leave (0.36 and 0.49); a model that uses the measured per-question coverage comes within 0.04--0.10 of the observed values. The curves are therefore a conservative lower bound, not a calibrated predictor, and with two extractors and one generator the comparison is indicative only.
 
 \section{Discussion}\label{sec:discussion}
-\paragraph{The bottleneck is the graph.} Within the tested space, which is multi-hop factoid QA over Wikipedia-style text, the quality of the graph matters roughly ten times more than the choice of retriever and about a hundred times more than the choice among five generators that span model families and sizes. This puts the observational finding that GraphRAG ``underperforms on many tasks''~\cite{han2026ragvs,xiang2025when} on causal footing: a large part of the gap can come from construction, which current method papers rarely ablate. The practical implication is to measure graph coverage of the evidence needed for target questions before tuning retrievers or upgrading generators. Evaluation papers should likewise report graph-construction quality next to end-task accuracy, along the lines of the stage-wise metrics proposed by GraphRAG-Bench~\cite{xiang2025when}.
+\paragraph{Measure the graph first.} Within the tested space, multi-hop factoid QA over Wikipedia-style text, a 10\% rate of construction errors costs as much accuracy as the choice between two retrievers and nine times as much as the choice among five generators, and real extractors omit two to three times that share of facts. A large part of GraphRAG's reported underperformance~\cite{han2026ragvs,xiang2025when} can therefore come from construction, which method papers rarely ablate. Practitioners should measure how well the graph covers the evidence for their target questions before tuning retrievers or upgrading generators, and invest first in coverage: multi-pass extraction, prompting for all relations in a sentence, and fallbacks that reattach text~\cite{huang2025tcrqf,gutierrez2025rag2memory}.
 
-\paragraph{Omissions dominate in practice.} The natural error profiles show that the most frequent error, omission, is also among the most damaging per unit of rate. Coverage-raising strategies should therefore have the highest return: multi-pass extraction, prompting for all relations stated in a sentence, and fallbacks that reattach text~\cite{huang2025tcrqf,gutierrez2025rag2memory}. The concern of the poisoning literature with false triples~\cite{wen2025fewwords,liang2025underfire} is justified by their qualitatively different failure signature, namely confident adoption. Under non-adversarial extraction, however, such errors are rare (2--6\%).
+\paragraph{Different errors need different safeguards.} Omissions surface as abstentions, which are visible and can trigger a fallback to text retrieval; the abstention rate is thus a usable monitor for coverage. Corrupted and merged facts surface as confident wrong answers that abstention monitoring cannot reveal. This justifies the poisoning literature's concern with false triples~\cite{wen2025fewwords,liang2025underfire}, even though they are rare (2--6\%) under non-adversarial extraction. Keeping the source sentence with each triple addresses both classes, by redundancy and by contradiction, as in hybrid designs that keep passages in the graph~\cite{gutierrez2025rag2memory}. The contradiction effect, however, was strong for only one of five generators and should be tested before it is relied on. Relation-aware ranking adds robustness of its own: spurious edges harmed only the centrality-driven retriever~\cite{wu2026memgraphrag}.
 
-\paragraph{Errors call for different safeguards.} Omission errors cause abstentions, which are visible in principle and could trigger fallback retrieval over text. Commission errors cause wrong answers that look like right ones. Monitoring abstention rates is therefore a usable proxy for coverage problems, but it does not reveal corruption or merges. For those, verification of provenance is the tested defence: in our data, attaching the source sentence reduces false-value adoption by more than half. The size of this benefit varies across generators. Provenance also helps through a second, unplanned route, redundancy, because a source sentence often carries more facts than the triple it supports. Hybrid designs that keep passages next to the graph~\cite{gutierrez2025rag2memory} appear to benefit from the same effect.
+\paragraph{Implications for evaluation.} Evaluation papers should report graph-construction quality next to end-task accuracy~\cite{xiang2025when}. Robustness studies should report per-question coverage and not only marginal error rates, because uniform injection overstates the damage of clustered natural errors~\cite{wang2026missdiag}.
 
-\paragraph{Retrieval design moderates commission errors.} Spurious edges were harmless with relation-aware \khop ranking but harmful with centrality-driven PPR. Retrievers that weight graph topology inherit errors that inflate topology. Combined with the over-expansion finding of Wu et~al.~\cite{wu2026memgraphrag}, this suggests that relation-conditioned scoring is a robustness feature, not just an accuracy feature.
+\section{Limitations}\label{sec:threats}
+We group the limitations by the validity types common in controlled experiments~\cite{wohlin2012experimentation}.
 
-\paragraph{Implications for evaluation methodology.} Uniform, independent error injection overstates the damage that natural errors of the same marginal rate cause, because natural omissions cluster. Robustness studies should therefore report per-question coverage, as in our mediation model, and not only marginal error rates. This complements calls for typed degradation profiles~\cite{wang2026missdiag}.
+\paragraph{Construct validity.} Operators are applied uniformly and one at a time, and anchoring keeps each gold fact exactly once, whereas natural errors cluster and co-occur and natural graphs are redundant (Section~\ref{sec:natural}). The curves are therefore typed sensitivities and a lower bound, not predictions for a particular pipeline. The judge has so far been validated only against other LLMs; the second judge is also one of the generators, and the adjudicator belongs to the same model family. \todo{Human validation of the judge on the 300-item sample; report agreement with the human labels here and in Section~\ref{sec:method}.}
 
-\section{Limitations and Threats to Validity}\label{sec:threats}
-We organize the limitations by the four validity types common in controlled experiments~\cite{wohlin2012experimentation}.
-\paragraph{Construct validity.} Operators are applied uniformly and one at a time, whereas natural errors cluster and co-occur (Section~\ref{sec:natural}). We treat the curves as controlled, typed sensitivities, not as predictions for any particular pipeline. The single-answer judge was validated against a second LLM judge, with disagreements adjudicated by a third model. A human validation by the authors is still pending and will be added before publication. Exact match, reported in the released tables, ranks the 192 conditions almost identically to judged accuracy (Spearman $\rho=0.99$). It is on average 0.04 lower, because it misses paraphrased answers.
+\paragraph{Internal validity.} Generation used a single injection seed; across three seeds of the deterministic retrieval grid, the standard deviation of gold-evidence retrieval is at most 0.043 (median 0.011). We fitted GEE models instead of the GLMM named in the protocol (a logged deviation); a conditional logit model reproduces the operator ranking (Appendix~\ref{app:robust}). The paired contrasts are post hoc.
 
-\paragraph{Internal validity.} Anchoring removes redundant background copies of gold facts. This isolates the counterfactual but makes the graph more fragile than natural graphs, a difference we quantify in Section~\ref{sec:natural}. Generation used a single injection seed. In the deterministic retrieval grid over three seeds, the standard deviation of gold-evidence retrieval across seeds has a median of 0.011 and a maximum of 0.043, both smaller than the between-condition differences we interpret. Analyses use population-averaged GEE models instead of the random-intercept GLMM specified in the protocol (a logged deviation). A within-question conditional logit model, which, like the GLMM, conditions on question-specific intercepts, reproduces the ranking of the five harmful operators (odds ratios per $+0.1$ of 0.37, 0.54, 0.56, 0.71 and 0.75 for entity deletion, edge deletion, corruption, merge and split). It estimates a small positive effect of spurious edges (OR 1.05), consistent with the extra source sentences they bring under provenance. The operator ranking is also conditional on anchoring: because each gold fact exists exactly once, deletions are maximally damaging, and natural graphs with redundant facts would lose less (Section~\ref{sec:natural}).
+\paragraph{External validity.} We use one English, Wikipedia-derived multi-hop dataset with short factoid answers, some of which models know parametrically; grounded instructions suppressed that knowledge, but other prompting regimes may differ. Global sense-making queries~\cite{edge2024local}, community-summary pipelines and domain corpora such as engineering or logistics documentation remain to be tested. The passage baseline uses TF-IDF and serves only as a reference point.
 
-\paragraph{External validity.} We use one English, Wikipedia-derived multi-hop dataset with short factoid answers. The released subsample contains questions whose answers some models know parametrically: closed-book accuracy reaches 0.58 for Sonnet~4.6. Grounded instructions suppressed this knowledge to the point that generators behaved alike, but other prompting regimes may differ. Global sense-making queries~\cite{edge2024local}, community-summary pipelines and domain corpora, such as engineering or logistics documentation with temporal and procedural knowledge, remain to be tested. The dense passage reference uses TF-IDF; stronger dense retrievers would narrow its gap to the clean graph but do not affect the within-graph comparisons, which are the subject of the study.
-
-\paragraph{Statistical conclusion validity.} With 600 questions per condition, the 95\% CIs of accuracy have a half-width of about $\pm0.04$. All confirmatory tests use cluster-robust inference and Holm correction. The Shapley decompositions are descriptive.
+\paragraph{Statistical conclusion validity.} With 600 questions per condition, the 95\% CIs of accuracy have a half-width of about $\pm0.04$. Confirmatory tests use cluster-robust inference and Holm correction; the Shapley decompositions are descriptive.
 
 \section{Conclusion}
-Through controlled injection of typed construction errors into a gold-anchored knowledge graph, we showed that, for multi-hop factoid question answering, the quality of GraphRAG answers is governed mainly by the graph. Omission errors are the most frequent errors in real extraction and among the most damaging. They act through retrieval and turn answers into abstentions. Commission errors act partly through generation and produce confident false answers. Source-sentence provenance mitigates both, through verification and through redundancy, whereas stronger generators do not. Future GraphRAG research should treat construction quality as a first-class experimental variable. The testbed and data released with this paper allow controlled studies of combined errors, incremental updates and domain-specific graphs.
+For multi-hop factoid question answering, the quality of GraphRAG answers is governed mainly by the graph: construction errors at realistic rates outweigh the choice of retriever and of generator. Omissions, the dominant error of real extractors, remove evidence at retrieval and yield abstentions, whereas corrupted and merged facts yield confident false answers. Keeping source sentences with the triples mitigates both; stronger generators do not. Construction quality should therefore be treated as a first-class experimental variable, and the released testbed supports controlled studies of combined errors, incremental updates and domain-specific graphs.
 
 \section*{Acknowledgments}
 [To be completed by the authors.]
@@ -321,4 +354,89 @@ LLMs were the objects of study, serving as extractors, generators and judges. Th
 
 \bibliographystyle{plainnat}
 \bibliography{refs}
+
+\appendix
+\section{Accuracy by question type}\label{app:qtype}
+The damage grows with the number of facts a question needs (Table~\ref{tab:qtype}). Bridge-comparison questions need four gold facts, and at $p=0.3$ their accuracy under entity deletion falls from 0.92 to 0.13. Comparison questions need two independent one-hop facts and keep 0.78--0.82 accuracy under merge and corruption, partly because their binary answers can be guessed.
+
+\begin{table}[h]
+\caption{Accuracy by question type on the clean graph and at $p=0.3$ (Claude Haiku~4.5, \khop, triples only; 150 questions per type).}\label{tab:qtype}
+\small\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccccccc}
+\toprule
+Type (gold facts) & Clean & \op{Ent\_Del} & \op{Edge\_Del} & \op{Split} & \op{Merge} & \op{Rel\_Cor.} & \op{Spur.}\\
+\midrule
+Comparison (2) & 1.000 & 0.273 & 0.533 & 0.800 & 0.780 & 0.820 & 0.993 \\
+Compositional (2) & 0.853 & 0.300 & 0.413 & 0.647 & 0.620 & 0.427 & 0.847 \\
+Inference (2) & 0.793 & 0.327 & 0.413 & 0.627 & 0.673 & 0.400 & 0.787 \\
+Bridge-comparison (4) & 0.920 & 0.127 & 0.233 & 0.533 & 0.600 & 0.447 & 0.920 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Paired contrasts}\label{app:contrasts}
+Table~\ref{tab:contrasts} lists the comparisons between individual conditions that the main text relies on. Each contrast is a difference in accuracy (or in the adoption rate) between two conditions on the same questions, with a 95\% CI from 5,000 paired bootstrap resamples of questions. These contrasts are post hoc.
+
+\begin{table}[h]
+\caption{Paired contrasts in percentage points with bootstrap 95\% CIs (Claude Haiku~4.5 and \khop with triples only, unless stated).}\label{tab:contrasts}
+\small
+\begin{tabular}{lrc}
+\toprule
+Contrast & Estimate & 95\% CI \\
+\midrule
+\multicolumn{3}{l}{\emph{Split minus merge, mean over the four rates}}\\
+\quad \khop, triples only & $+0.9$ & $[-1.5, +3.3]$ \\
+\quad \khop, with source sentences & $+4.1$ & $[+1.8, +6.4]$ \\
+\quad PPR, triples only & $+5.5$ & $[+3.3, +7.7]$ \\
+\quad PPR, with source sentences & $+7.8$ & $[+5.5, +10.1]$ \\
+\multicolumn{3}{l}{\emph{Spurious edges minus clean graph}}\\
+\quad \khop, $p=0.3$ & $-0.5$ & $[-1.3, +0.2]$ \\
+\quad \khop, $p=0.5$ & $-0.8$ & $[-1.8, +0.2]$ \\
+\quad PPR, $p=0.3$ & $-6.5$ & $[-8.7, -4.5]$ \\
+\quad PPR, $p=0.5$ & $-10.8$ & $[-13.5, -8.3]$ \\
+\multicolumn{3}{l}{\emph{Largest gap between two generators}}\\
+\quad Clean graph (Sonnet~4.6 minus gpt-oss-20b) & $+1.5$ & $[+0.3, +2.8]$ \\
+\quad Omission operators, $p=0.3$ (Sonnet~4.6 minus gpt-oss-20b) & $+1.9$ & $[+0.9, +2.8]$ \\
+\quad Commission operators, $p=0.3$ (Sonnet~4.6 minus gpt-oss-120b) & $+2.2$ & $[+1.0, +3.4]$ \\
+\multicolumn{3}{l}{\emph{Accuracy gain from source sentences at $p=0.3$, by operator}}\\
+\quad \op{Ent\_Del} & $+8.0$ & $[+5.8, +10.3]$ \\
+\quad \op{Edge\_Del} & $+16.5$ & $[+13.5, +19.7]$ \\
+\quad \op{Split} & $+8.5$ & $[+6.3, +10.8]$ \\
+\quad \op{Merge} & $+3.2$ & $[+1.3, +5.2]$ \\
+\quad \op{Rel\_Corrupt} & $+6.7$ & $[+4.3, +9.2]$ \\
+\quad \op{Spurious} & $+0.7$ & $[-0.7, +1.8]$ \\
+\quad Clean graph & $-0.2$ & $[-1.2, +0.8]$ \\
+\multicolumn{3}{l}{\emph{Accuracy gain from source sentences, \op{Rel\_Corrupt} at $p=0.3$, by generator}}\\
+\quad Claude Haiku~4.5 & $+6.7$ & $[+4.3, +9.2]$ \\
+\quad Claude Sonnet~4.6 & $+6.2$ & $[+4.2, +8.2]$ \\
+\quad Gemma~4~31B & $+1.3$ & $[+0.3, +2.5]$ \\
+\quad gpt-oss-120b & $+1.2$ & $[+0.0, +2.5]$ \\
+\quad gpt-oss-20b & $+2.8$ & $[+1.2, +4.7]$ \\
+\quad Claude models minus open-weight models & $+4.6$ & $[+2.9, +6.4]$ \\
+\multicolumn{3}{l}{\emph{Change in adoption rate from source sentences, \op{Rel\_Corrupt} at $p=0.3$, by generator}}\\
+\quad Claude Haiku~4.5 & $-5.3$ & $[-7.3, -3.5]$ \\
+\quad Claude Sonnet~4.6 & $-1.8$ & $[-3.2, -0.7]$ \\
+\quad Gemma~4~31B & $-1.0$ & $[-1.8, -0.3]$ \\
+\quad gpt-oss-120b & $-1.0$ & $[-2.2, +0.2]$ \\
+\quad gpt-oss-20b & $-1.8$ & $[-3.0, -0.7]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Robustness checks}\label{app:robust}
+\paragraph{Clean-answerable subset.} Restricted to the 535 questions with complete gold evidence on the clean graph, clean accuracy is 0.987. The ranking of operators and every qualitative conclusion are unchanged; at $p=0.3$, accuracy is 0.280 under entity deletion, 0.441 under edge deletion and 0.981 under spurious edges.
+
+\paragraph{Model specification.} A within-question conditional logit model, which like the GLMM of the protocol conditions on question-specific intercepts, gives odds ratios per $+0.1$ of rate of 0.37, 0.54, 0.56, 0.71 and 0.75 for entity deletion, edge deletion, corruption, merge and split, and a small positive effect of spurious edges (OR 1.05), consistent with the extra source sentences they bring under provenance. At the level of individual questions, the graph condition also explains more deviance (McFadden $R^2=0.067$) than question type (0.049), retriever (0.007) or provenance (0.003).
+
+\paragraph{Natural graphs.} Figure~\ref{fig:natural} compares the observed accuracy on naturally extracted graphs with the two predictions discussed in Section~\ref{sec:natural}.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.58\linewidth]{figures/fig5_natural.pdf}
+\caption{Observed accuracy (Haiku, \khop) over graphs built entirely by two extractors, with bootstrap 95\% CIs, compared with two predictions: an additive logit model fitted on the injected conditions and evaluated at the measured error profile (independent errors), and a mediation model using the measured per-question coverage of gold facts.}
+\Description{Bar chart: observed accuracy on two naturally extracted graphs lies above both predictions, and closer to the coverage-based prediction.}
+\label{fig:natural}
+\end{figure}
+
+\paragraph{Scoring.} Exact match is on average 0.04 lower than judged accuracy, because it misses paraphrased answers, and ranks the conditions almost identically (Spearman $\rho=0.99$).
 \end{document}
